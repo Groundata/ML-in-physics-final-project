@@ -359,8 +359,10 @@ the PINNs on the same seed see the same data, so we compare them with paired tes
 - Weak forms: WF and STWF on A at $\eta\in\{0,0.5\}$ and B at $\eta=0.5$, 5 seeds. This gives 15 data sets where
   all four methods can be compared. We did not run the weak forms on the rest of the noise sweep because of compute
   time (one STWF run takes ~35 minutes).
-- We also ran R0 and Strong with fewer quotes (18 runs) and Strong with a smoothness prior (10 runs). They are not
-  shown here but they are in `results.csv`, and the pooled test below uses all 40 paired R0/Strong runs.
+- We also ran R0 and Strong with fewer quotes (15 more runs: 5 smaller grids with 3 seeds each) and Strong with a
+  smoothness prior (10 runs). They are not shown here but they are in `results.csv`. The main runs and the noise
+  sweep give 25 R0/Strong pairs (A at $\eta=0.5$ is in both), so with the 15 sparse ones the pooled test below uses
+  40 pairs.
 
 %% note-code-load-results
 This cell loads `results.csv`, which has one row per run and method, and prints how many rows each method has. Then it makes the main table (T1): the mean ± s.d. over 5 seeds of each error, for every method on both surfaces at $\eta=0.5$. The rows of the smoothness-prior variant are left out.
@@ -408,8 +410,11 @@ T3 pools all <<n_runs_default>> paired runs. Strong is better in <<pool_sig_wins
 of <<pool_sig_diff>> vp (Wilcoxon p = <<pool_sig_wil>>). We decided to pool after seeing T2, and the pairs share
 surfaces and noise draws, so this is moderate evidence and not proof. In the band just outside the quotes Strong is
 better in <<pool_out_wins>> runs, but the errors there are several times larger for both methods. Nothing identifies
-$\sigma$ out there, the PINN just extrapolates more calmly. On repricing the PINN is slightly worse
-(<<pool_rep_k_diff>> vp on held-out strikes).
+$\sigma$ out there, the PINN just extrapolates more calmly. On repricing the PINN is slightly worse: <<pool_rep_k_diff>> vp on held-out strikes (Wilcoxon p = <<pool_rep_k_wil>>)
+and <<pool_rep_t_diff>> vp on the held-out maturity, where it is better in only <<pool_rep_t_wins>> runs (Wilcoxon
+p = <<pool_rep_t_wil>>, sign test p = <<pool_rep_t_sign>>). The held-out maturity result is about as strong
+statistically as the $\sigma$ result, in the other direction, and the same caveats about pooling apply. So we
+take it as a small but real cost of the PINN.
 
 %% note-code-f3
 This cell plots what the recovered $\sigma$ looks like. F3 shows the true $\sigma$ and the error map of each method on both surfaces, for the median seed. F4 shows slices of $\sigma$ against moneyness at three maturities (3 months, 1 year, 2 years), with the mean over seeds and a min–max band for each method.
@@ -492,7 +497,8 @@ This cell shows what each method costs. T6 gives the training time per run, spli
 
 %% code: runtime
 # T6: training time per run, split into the shared stage 1 and the method-specific stages
-display(Markdown("**T6. Training cost** (mean ± s.d. over the 15 data sets; 4 runs in parallel × 3 threads)"))
+display(Markdown("**T6. Training cost** (mean ± s.d. over the 15 data sets; 4 runs in parallel × 3 threads). "
+                 "The last column was timed separately: one process alone on 8 threads."))
 display(Markdown(to_markdown(runtime_table(results, adam_step_ms(ROOT)))))
 
 # F9: the same as a bar chart
@@ -500,7 +506,9 @@ plot_f9(f9_data(results), ROOT / "figures" / "F9_runtime.png")
 display(Image(ROOT / "figures" / "F9_runtime.png", width=700))
 
 %% runtime-text
-**What does each cost?** T6 and F9 give the training time per run, measured under the same load for all methods.
+**What does each cost?** T6 and F9 give the training time per run, measured under the same load for all methods (four runs in parallel
+on 3 threads each). The last column of T6 is a separate measurement: the time of one Adam step with nothing else
+running, on 8 threads. Its ratios (about 2.5 and 4.9 times Strong) are close to the ratios of the full runs.
 R0 takes <<min_R0>> min, Strong <<min_Strong>> min, WF <<min_WF>> min and STWF <<min_STWF>> min. So WF costs
 <<ratio_WF>> times Strong and STWF <<ratio_STWF>> times. This makes sense: the strong residual needs derivatives at
 2048 points per step, while the weak forms need quadrature over every hat function (~41,000 points for STWF).
@@ -515,8 +523,9 @@ $\sigma$ is.
 **Answers to the questions.**
 1. *Does the PDE constraint help?* On average yes, by ~1 vp at 0.5 vp of noise. No single 5-seed test is
    significant, but pooled the PINN wins <<pool_sig_wins>> runs. The gain is mostly robustness: R0 has an error
-   above 6 vp in <<frac_R0_above6>> % of runs and the PINN in <<frac_Strong_above6>> %. The PINN does not reprice
-   held-out quotes better, so the PDE term acts more like a regulariser for $\sigma$ than a better price fit.
+   above 6 vp in <<frac_R0_above6>> % of runs and the PINN in <<frac_Strong_above6>> %. The PINN reprices
+   held-out quotes slightly worse (<<pool_rep_t_diff>> vp on the held-out maturity, p = <<pool_rep_t_wil>>), so the
+   PDE term acts like a regulariser for $\sigma$ and not like a better price fit.
 2. *How do they degrade with noise?* Roughly linearly, and the PINN's advantage grows with the noise (F5).
 3. *Do the weak forms help?* Not with noise, they are indistinguishable from Strong (T2w). There is weak evidence
    that STWF is ~0.3 vp better at short maturities (T2s, T3w, F8).
@@ -528,7 +537,7 @@ $\sigma$ is.
 - We only used two synthetic surfaces, and the noise model is a simplification of real quotes.
 - Five seeds give little power. Several differences look real but are not significant.
 - The weak forms were only run on 15 data sets (time problem), and their settings were tuned on Surface A.
-- We could not explain why the PINN's better $\sigma$ does not reprice better.
+- We could not explain why the PINN's better $\sigma$ reprices slightly worse.
 
 **Next steps.** Try STWF with more test functions in time, to see if the short-maturity gain grows. Then run the
 methods on real option quotes (for example SPX).
