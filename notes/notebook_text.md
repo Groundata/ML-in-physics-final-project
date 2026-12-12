@@ -563,6 +563,6 @@ I'm currently taking a class in financial math and saw options as a cool possibl
 - formalize it,
 - make a plan (i.e. what data to use, how to generate the data, etc)
 - execute the plan (mainly coding),
-- write better - for all of the writing (except for this cell) I would write down what I would put and then have claude clean it up and make it more professional (I told it like a research paper).
+- write better - for all of the writing (except for this cell) I would write down what I would put and then have claude clean it up and make it more professional (I told it like a research paper, though I had to reel it in a couple times because the length was getting excessive).
 
 Naturally as I began the project, my plan, ideas, and approach changed a lot. So, claude was a big help in sniff out any problems with my logic, ideas, and avoiding any catastrophic mistakes.
