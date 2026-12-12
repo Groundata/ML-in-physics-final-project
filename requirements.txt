@@ -1,0 +1,8 @@
+# Python 3.11.9 (pyenv). The versions that produced the stored data, models and results.
+# The notebook also runs unchanged with other recent versions (tested: pandas 2.3.3, torch 2.15.0, matplotlib 3.11.2),
+# such as Colab's preinstalled ones; only bit-for-bit equality of retrained runs needs these exact versions.
+numpy==2.4.6
+scipy==1.17.1
+matplotlib==3.10.9
+pandas==3.0.3
+torch==2.12.0

@@ -1,0 +1,17 @@
+# Artifacts live in the v1.0 release (artifacts.zip), not in git
+data/
+models/
+results/
+figures/
+dist/
+artifacts.zip
+
+# Working notes and logs stay private; only the notebook's prose source is public
+notes/*
+!notes/notebook_text.md
+AI_LOG.md
+*.pdf
+
+__pycache__/
+.ipynb_checkpoints/
+.DS_Store
