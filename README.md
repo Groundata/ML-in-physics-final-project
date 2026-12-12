@@ -9,10 +9,10 @@ with known truth:
 - **WF:** the residual tested against hat functions in strike (a weak form).
 - **STWF:** the residual tested against hat functions in strike and time (a space-time weak form).
 
-**[Open `project.ipynb` in Google Colab](https://colab.research.google.com/github/Groundata/ML-in-physics-final-project/blob/main/project.ipynb)**
+**[Open `freddy_meier_project.ipynb` in Google Colab](https://colab.research.google.com/github/Groundata/ML-in-physics-final-project/blob/main/freddy_meier_project.ipynb)**
 
 ## Running the notebook
-`project.ipynb` is self-contained: all code is inline. The only dependencies are NumPy, SciPy, Matplotlib, pandas and
+`freddy_meier_project.ipynb` is self-contained: all code is inline. The only dependencies are NumPy, SciPy, Matplotlib, pandas and
 PyTorch, all preinstalled on Colab.
 
 - **`MODE = "LOAD"` (default).** Downloads `artifacts.zip` (about 23 MB) from the
@@ -27,7 +27,7 @@ Results are bit-for-bit reproducible only on the same machine and thread count (
 ## Contents
 | Path | What it is |
 |---|---|
-| `project.ipynb` | The submitted notebook (code inlined from `lvpinn/`) |
+| `freddy_meier_project.ipynb` | The submitted notebook (code inlined from `lvpinn/`) |
 | `lvpinn/` | The same code as a package: surfaces, Crank–Nicolson solver, data generation, PINNs, weak forms, training, evaluation, analysis, plotting |
 | `scripts/` | Command-line drivers for every phase (data, tuning, runs, tables and figures, notebook build) |
 | `requirements.txt` | The versions used to produce the results |
@@ -41,6 +41,6 @@ python3 scripts/phase3_run_all.py --parallel 4 --threads 3                # R0 +
 python3 scripts/phase5_run_all.py --group sweep --parallel 4 --threads 3  # WF + STWF, 30 runs
 python3 scripts/phase6_postprocess.py                                     # σ-by-maturity, PDE residuals, runtimes
 python3 scripts/phase3_figures.py                                         # results.csv, tables T1–T7, figures F3–F9
-python3 scripts/build_notebook.py                                         # rebuild project.ipynb
+python3 scripts/build_notebook.py                                         # rebuild freddy_meier_project.ipynb
 python3 scripts/phase8_package.py                                         # rebuild artifacts.zip
 ```

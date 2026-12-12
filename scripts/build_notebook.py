@@ -1,4 +1,4 @@
-"""Assemble project.ipynb: prose (notes/notebook_text.md) + the lvpinn package inlined as code cells.
+"""Assemble freddy_meier_project.ipynb: prose (notes/notebook_text.md) + the lvpinn package inlined as code cells.
 
 The package stays the single source of truth; rerun this after any code change. Numbers in the
 prose are written as <<placeholders>> filled from results/results.csv, so text and tables cannot drift.
@@ -382,8 +382,8 @@ def build() -> nbformat.NotebookNode:
 
 def main() -> None:
     notebook = build()
-    nbformat.write(notebook, ROOT / "project.ipynb")
-    print(f"project.ipynb: {len(notebook.cells)} cells")
+    nbformat.write(notebook, ROOT / "freddy_meier_project.ipynb")
+    print(f"freddy_meier_project.ipynb: {len(notebook.cells)} cells")
 
 
 if __name__ == "__main__":

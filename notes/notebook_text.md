@@ -521,7 +521,7 @@ $\sigma$ is.
 ## Summary
 
 **Answers to the questions.**
-1. *Does the PDE constraint help?* On average yes, by ~1 vp at 0.5 vp of noise. No single 5-seed test is
+1. *Does the PDE constraint help?* On average yes, by 1 to 3 vp at 0.5 vp of noise (1.4 vp on A and 3.2 vp on B, T1). No single 5-seed test is
    significant, but pooled the PINN wins <<pool_sig_wins>> runs. The gain is mostly robustness: R0 has an error
    above 6 vp in <<frac_R0_above6>> % of runs and the PINN in <<frac_Strong_above6>> %. The PINN reprices
    held-out quotes slightly worse (<<pool_rep_t_diff>> vp on the held-out maturity, p = <<pool_rep_t_wil>>), so the
