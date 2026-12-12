@@ -16,7 +16,9 @@ SigmaFunction = Callable[[np.ndarray, float], np.ndarray]
 
 
 class DupireCNSolver:
+    """Finite-difference solver on a uniform y-grid; used to price Surface B and to reprice a learned sigma."""
     def __init__(self, y_min: float = -3.0, y_max: float = 3.0, n_y: int = 601) -> None:
+        # the grid and the boundary values
         self.y = np.linspace(y_min, y_max, n_y)
         self.dy = self.y[1] - self.y[0]
         self.left_value = 1.0 - np.exp(y_min)
@@ -37,6 +39,8 @@ class DupireCNSolver:
         return lower, diag, upper
 
     def _step(self, c: np.ndarray, a_explicit: np.ndarray | None, a_implicit: np.ndarray, dt: float, theta: float) -> np.ndarray:
+        """One theta-step: theta = 0.5 is Crank–Nicolson, theta = 1 is implicit Euler."""
+        # left-hand side: the tridiagonal matrix I - theta dt L
         n = c.size
         lo_i, di_i, up_i = self._operator_bands(a_implicit)
         banded = np.zeros((3, n))
@@ -44,6 +48,7 @@ class DupireCNSolver:
         banded[1, :] = 1.0 - theta * dt * di_i
         banded[2, :-1] = -theta * dt * lo_i[1:]
 
+        # right-hand side: c + (1 - theta) dt L c, then the boundary values
         rhs = c.copy()
         if theta < 1.0:
             lo_e, di_e, up_e = self._operator_bands(a_explicit)
@@ -72,6 +77,7 @@ class DupireCNSolver:
         if np.any(np.diff(T_out) <= 0) or T_out[0] <= T_start:
             raise ValueError("T_out must be strictly increasing and after T_start")
 
+        # a = sigma^2 / 2 on the grid, and the starting price (the payoff unless c_start is given)
         a_of = lambda T: 0.5 * np.asarray(sigma_fn(self.y, T), float) ** 2  # noqa: E731
         if c_start is None:
             c = np.maximum(1.0 - np.exp(self.y), 0.0)
@@ -82,6 +88,7 @@ class DupireCNSolver:
         T_now = T_start
 
         for k, T_target in enumerate(T_out):
+            # march from the previous maturity to this one in equal steps
             n_steps = max(int(np.ceil((T_target - T_now) / dT - 1e-12)), 1)
             dt = (T_target - T_now) / n_steps
             start_step = 0
@@ -96,6 +103,7 @@ class DupireCNSolver:
                     c = self._step(c, None, a_of(T_now + half_dt), half_dt, theta=1.0)
                     T_now += half_dt
                 start_step = n_full_replaced
+            # Crank–Nicolson steps with a evaluated at the middle of the step
             for _ in range(start_step, n_steps):
                 a_mid = a_of(T_now + 0.5 * dt)
                 c = self._step(c, a_mid, a_mid, dt, theta=0.5)
@@ -106,6 +114,7 @@ class DupireCNSolver:
 
     def evaluate(self, c_grid: np.ndarray, T_out: Sequence[float], y_query: np.ndarray, T_query: np.ndarray) -> np.ndarray:
         """Cubic-spline values of the solution at arbitrary y for maturities that are in T_out."""
+        # for each maturity, spline the grid solution and evaluate it at the queries with that maturity
         T_out = np.asarray(T_out, float)
         y_query, T_query = np.broadcast_arrays(np.asarray(y_query, float), np.asarray(T_query, float))
         out = np.full(y_query.shape, np.nan)

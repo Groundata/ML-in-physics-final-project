@@ -1,4 +1,4 @@
-"""Synthetic quote data sets (plan steps 1.5–1.9).
+"""Synthetic quote data sets.
 
 Every file contains the training pool for its sparsity level plus the *same* test set:
 test strikes (full-grid index i % 4 == 1) at all 8 maturities and the whole T = 9/12 slice.
@@ -18,6 +18,7 @@ from .surfaces import MIX_VOLS, MIX_WEIGHTS, SIGMA_FUNCTIONS, SKEW_PARAMS, surfa
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 
+# the quote grid: maturities in years, strikes in standardised moneyness z, market parameters, noise levels
 MATURITIES = np.array([1, 2, 3, 6, 9, 12, 18, 24]) / 12.0
 Z_GRID = np.linspace(-2.5, 1.5, 21)
 Z_SCALE_VOL = 0.2
@@ -27,6 +28,7 @@ ETAS = (0.0, 0.25, 0.5, 1.0)
 SEEDS = (0, 1, 2, 3, 4)
 SURFACES = ("A", "B")
 
+# which strikes and maturities are kept at each sparsity level, and the held-out maturity
 STRIKE_SUBSETS = {21: np.arange(21), 11: np.arange(0, 21, 2), 6: np.arange(0, 21, 4)}
 MATURITY_SUBSETS = {8: np.arange(8), 4: np.array([0, 2, 5, 7])}
 TEST_MATURITY_INDEX = 4  # T = 9/12
@@ -34,7 +36,7 @@ VALIDATION_FRACTION = 0.15
 
 SPLIT_CODES = {"train": 0, "val": 1, "test_strike": 2, "test_maturity": 3}
 
-# B prices: Richardson extrapolation of two 2nd-order CN solutions (see notes/phase1_report.md)
+# B prices: Richardson extrapolation of two 2nd-order CN solutions (grid points, time step)
 B_SOLVER_LEVELS = ((2401, 1.0 / 2000.0), (4801, 1.0 / 4000.0))
 
 
@@ -51,6 +53,7 @@ def code_version() -> str:
 
 def full_grid() -> dict[str, np.ndarray]:
     """Maturity-major flattened 8 x 21 quote grid."""
+    # every (maturity, strike) pair, then y, the forward, the discount factor and the strike K
     mat_idx, strike_idx = np.meshgrid(np.arange(MATURITIES.size), np.arange(Z_GRID.size), indexing="ij")
     mat_idx, strike_idx = mat_idx.ravel(), strike_idx.ravel()
     T = MATURITIES[mat_idx]
@@ -62,8 +65,10 @@ def full_grid() -> dict[str, np.ndarray]:
 
 
 def clean_normalised_prices(surface: str, y: np.ndarray, T: np.ndarray) -> np.ndarray:
+    """Noise-free prices: closed form for A, the CN solver with Richardson extrapolation for B."""
     if surface == "A":
         return surface_a_price(y, T)
+    # solve on a coarse and a fine grid and combine them to cancel the leading error
     solutions = []
     for n_y, dT in B_SOLVER_LEVELS:
         solver = DupireCNSolver(n_y=n_y)
@@ -80,15 +85,17 @@ def price_scale(T: np.ndarray) -> np.ndarray:
 
 def noisy_quotes(clean: dict[str, np.ndarray], eta: float, standard_normals: np.ndarray) -> dict[str, np.ndarray]:
     """Perturb implied vol, reprice, round to the tick (eta > 0 only), recompute everything observable."""
+    # perturb the implied vol, with more noise in the wings
     y, T, z = clean["y"], clean["T"], clean["z"]
     scale = price_scale(T)
     wing_factor = 1.0 + 0.5 * np.abs(z)
     iv_perturbed = clean["iv_clean"] + 0.01 * eta * wing_factor * standard_normals
     if eta == 0.0:
-        # eta = 0 is exactly clean by design: no tick rounding (see notes/phase1_report.md)
+        # eta = 0 is exactly clean by design: no tick rounding
         c_obs = clean["c_clean"].copy()
         n_clipped = 0
     else:
+        # reprice, round to the tick, and keep every price above intrinsic value
         C_unrounded = scale * c_bs(y, T, iv_perturbed)
         C_obs = np.round(C_unrounded / TICK) * TICK
         intrinsic = scale * np.maximum(1.0 - np.exp(y), 0.0)
@@ -96,6 +103,7 @@ def noisy_quotes(clean: dict[str, np.ndarray], eta: float, standard_normals: np.
         n_clipped = int(below.sum())
         C_obs[below] = np.ceil(intrinsic[below] / TICK) * TICK + TICK
         c_obs = C_obs / scale
+    # what an observer would compute from the rounded price: implied vol, vega and a half-spread
     iv_obs = implied_vol(c_obs, y, T)
     vega_obs_c = vega_c(y, T, iv_obs)
     half_spread_c = 0.01 * max(eta, 0.1) * wing_factor * vega_obs_c
@@ -114,8 +122,10 @@ def noisy_quotes(clean: dict[str, np.ndarray], eta: float, standard_normals: np.
 
 def assign_splits(grid: dict[str, np.ndarray], n_strikes: int, n_mats: int, seed: int) -> tuple[np.ndarray, np.ndarray]:
     """Return (row mask into the full grid, split code per kept row)."""
+    # test sets: the whole 9-month slice and every 4th strike at the other maturities
     is_test_maturity = grid["mat_idx"] == TEST_MATURITY_INDEX
     is_test_strike = (grid["strike_idx"] % 4 == 1) & ~is_test_maturity
+    # the pool (train + validation): the quotes of this sparsity level that are not test quotes
     in_pool = (
         np.isin(grid["strike_idx"], STRIKE_SUBSETS[n_strikes])
         & np.isin(grid["mat_idx"], MATURITY_SUBSETS[n_mats])
@@ -126,6 +136,7 @@ def assign_splits(grid: dict[str, np.ndarray], n_strikes: int, n_mats: int, seed
     split = np.full(grid["T"].size, -1)
     split[is_test_maturity] = SPLIT_CODES["test_maturity"]
     split[is_test_strike] = SPLIT_CODES["test_strike"]
+    # pick 15% of the pool at random as validation, the rest is training
     pool_rows = np.flatnonzero(in_pool)
     rng = np.random.default_rng([seed, 1000 + n_strikes, n_mats])
     n_val = int(round(VALIDATION_FRACTION * pool_rows.size))
@@ -136,27 +147,31 @@ def assign_splits(grid: dict[str, np.ndarray], n_strikes: int, n_mats: int, seed
 
 
 def dataset_name(surface: str, eta: float, n_strikes: int, n_mats: int, seed: int) -> str:
+    """File name of a data set, e.g. A_eta0.5_n21x8_seed0."""
     return f"{surface}_eta{eta:g}_n{n_strikes}x{n_mats}_seed{seed}"
 
 
 def save_dataset(directory: Path, name: str, arrays: dict[str, np.ndarray], metadata: dict) -> None:
+    """Save the arrays as .npz and the metadata as .json."""
     directory.mkdir(parents=True, exist_ok=True)
     np.savez(directory / f"{name}.npz", **arrays)
     (directory / f"{name}.json").write_text(json.dumps(metadata, indent=2))
 
 
 def load_dataset(path: str | Path) -> dict[str, np.ndarray]:
+    """Load a data set as a dict of arrays."""
     with np.load(path) as handle:
         return {key: handle[key] for key in handle.files}
 
 
-# ---------------------------------------------------------------- generating every data set (steps 1.5–1.9)
+# ---------------------------------------------------------------- generating every data set
 SURFACE_STREAM = {"A": 0, "B": 1}
 ARRAY_FIELDS_FROM_CLEAN = ("mat_idx", "strike_idx", "T", "z", "y", "F", "D", "K", "c_clean", "C_clean", "iv_clean", "sigma_true")
 ARRAY_FIELDS_FROM_NOISY = ("c", "C", "iv_perturbed", "iv_obs", "vega_c", "vega_C", "half_spread_c", "half_spread_C")
 
 
 def clean_surface(surface: str) -> dict[str, np.ndarray]:
+    """The full grid with clean prices, clean implied vols and the true local vol."""
     grid = full_grid()
     c_clean = clean_normalised_prices(surface, grid["y"], grid["T"])
     grid.update(
@@ -172,6 +187,7 @@ def clean_surface(surface: str) -> dict[str, np.ndarray]:
 
 def dataset_metadata(surface: str, eta: float, n_strikes: int, n_mats: int, seed: int, split: np.ndarray,
                      n_clipped: int, version: str) -> dict:
+    """Everything needed to know how a data set was made."""
     return dict(
         surface=surface,
         eta_volpts=eta,
@@ -209,11 +225,13 @@ def generate_all_datasets(data_dir: Path) -> dict:
     for surface in SURFACES:
         clean = clean_surface(surface)
         for seed in SEEDS:
+            # one noise draw per (surface, seed), reused for every noise level
             standard_normals = np.random.default_rng([seed, SURFACE_STREAM[surface]]).standard_normal(clean["T"].size)
             for eta in ETAS:
                 noisy = noisy_quotes(clean, eta, standard_normals)
                 if np.isnan(noisy["iv_obs"]).any():
                     raise RuntimeError(f"implied vol failed: {surface} eta={eta} seed={seed}")
+                # keep a summary of how large the noise and the tick rounding are
                 tick_error_volpts = 100.0 * (noisy["iv_obs"] - noisy["iv_perturbed"])
                 total_error_volpts = 100.0 * (noisy["iv_obs"] - clean["iv_clean"])
                 summary["noise"].append(dict(
@@ -225,6 +243,7 @@ def generate_all_datasets(data_dir: Path) -> dict:
                                                 z=float(clean["z"][np.abs(tick_error_volpts).argmax()])),
                     total_err_volpts_rms=float(np.sqrt(np.mean(total_error_volpts**2))),
                 ))
+                # write one file per sparsity level
                 for n_strikes in STRIKE_SUBSETS:
                     for n_mats in MATURITY_SUBSETS:
                         keep, split = assign_splits(clean, n_strikes, n_mats, seed)

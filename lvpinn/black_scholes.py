@@ -13,6 +13,7 @@ SQRT_2PI = np.sqrt(2.0 * np.pi)
 
 
 def _d1_d2(y: np.ndarray, T: np.ndarray, s: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The usual Black–Scholes d1 and d2 in normalised coordinates."""
     total_std = s * np.sqrt(T)
     d1 = (-y + 0.5 * total_std**2) / total_std
     return d1, d1 - total_std
@@ -39,9 +40,12 @@ def lognormal_density(y: np.ndarray, T: np.ndarray, s: np.ndarray) -> np.ndarray
 
 
 def _implied_vol_scalar(c: float, y: float, T: float, lower: float, upper: float) -> float:
+    """Implied vol of one price by root finding; NaN if the price is outside the no-arbitrage bounds."""
+    # the price must be above intrinsic value and below 1
     intrinsic = max(1.0 - np.exp(y), 0.0)
     if not (intrinsic < c < 1.0):
         return np.nan
+    # find the vol s where the Black–Scholes price matches c
     objective = lambda s: c_bs(y, T, s) - c  # noqa: E731
     f_low, f_high = objective(lower), objective(upper)
     if f_low > 0.0 or f_high < 0.0:
@@ -54,6 +58,7 @@ def implied_vol(
 ) -> np.ndarray:
     """Invert c -> s by Brent's method; NaN where c violates the no-arbitrage bounds."""
     c, y, T = np.broadcast_arrays(np.asarray(c, float), np.asarray(y, float), np.asarray(T, float))
+    # loop over all prices and invert them one by one
     out = np.empty(c.shape)
     for index in np.ndindex(c.shape):
         out[index] = _implied_vol_scalar(c[index], y[index], T[index], lower, upper)

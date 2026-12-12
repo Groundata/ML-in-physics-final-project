@@ -26,25 +26,30 @@ def mc_prices(
     y_strikes[k] holds the log-moneyness strikes for maturity T_out[k]. Antithetic pairs are
     averaged before computing the standard error, so the SE accounts for the pairing.
     """
+    # all paths start at y = 0 (at the money); the second half are the antithetic copies
     rng = np.random.default_rng(seed)
     T_out = np.asarray(T_out, float)
     log_moneyness = np.zeros(2 * n_pairs)
     T_now = 0.0
     prices, std_errors = [], []
     for k, T_target in enumerate(T_out):
+        # step the paths from the previous maturity to this one
         n_steps = max(int(np.ceil((T_target - T_now) / dt - 1e-12)), 1)
         step = (T_target - T_now) / n_steps
         sqrt_step = np.sqrt(step)
         for _ in range(n_steps):
+            # one log-Euler step with sigma frozen at the start of the step
             sigma = sigma_fn(log_moneyness, T_now)
             normals = rng.standard_normal(n_pairs)
             shocks = np.concatenate([normals, -normals])
             log_moneyness += -0.5 * sigma**2 * step + sigma * sqrt_step * shocks
             T_now += step
         T_now = T_target
+        # payoff of every strike on every path
         terminal = np.exp(log_moneyness)
         strikes = np.exp(np.asarray(y_strikes[k], float))
         payoff = np.maximum(terminal[:, None] - strikes[None, :], 0.0)
+        # average each antithetic pair, then take the mean and its standard error
         pair_mean = 0.5 * (payoff[:n_pairs] + payoff[n_pairs:])
         prices.append(pair_mean.mean(axis=0))
         std_errors.append(pair_mean.std(axis=0, ddof=1) / np.sqrt(n_pairs))

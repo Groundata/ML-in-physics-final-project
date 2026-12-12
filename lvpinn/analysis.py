@@ -1,4 +1,4 @@
-"""Phase 3 tables (T1, T2, validation-tracking) and the data behind figures F3–F6, from results/results.csv."""
+"""The tables and the data behind the figures, computed from results/results.csv."""
 from __future__ import annotations
 
 import json
@@ -14,6 +14,7 @@ from .experiments import load_models, load_phase5_models, phase5_run_name
 from .surfaces import SIGMA_FUNCTIONS
 from .training import evaluation_grid, prepare_data
 
+# the main setting, and the label of the smoothness-prior variant
 MAIN = dict(eta=0.5, n_strikes=21, n_mats=8)
 ABLATION_LABEL = "Strong, λ_s = 1e-5"
 
@@ -27,6 +28,7 @@ def to_markdown(frame: pd.DataFrame) -> str:
 
 
 def select(frame: pd.DataFrame, **conditions) -> pd.DataFrame:
+    """Rows of frame where every given column equals the given value."""
     mask = np.ones(len(frame), dtype=bool)
     for key, value in conditions.items():
         mask &= np.isclose(frame[key], value) if isinstance(value, float) else (frame[key] == value).to_numpy()
@@ -34,12 +36,14 @@ def select(frame: pd.DataFrame, **conditions) -> pd.DataFrame:
 
 
 def method_label(row: pd.Series) -> str:
+    """Method name for the tables; the smoothness-prior variant gets its own label."""
     return ABLATION_LABEL if row["variant"] == "ls1e-05" else row["method"]
 
 
 METHODS = ("R0", "Strong", "WF", "STWF")
 PINN_METHODS = ("Strong", "WF", "STWF")
 
+# columns of T1: results column -> (title, scale factor, digits)
 T1_COLUMNS = {
     "sigma_rmse": ("σ-RMSE (vp)", 1.0, 2),
     "sigma_max": ("σ max error (vp)", 1.0, 1),
@@ -53,10 +57,12 @@ T1_COLUMNS = {
 
 def t1_table(frame: pd.DataFrame) -> pd.DataFrame:
     """Main setting (eta = 0.5, 21 x 8): mean ± s.d. over seeds per surface and method."""
+    # take the main runs and add the smoothness ratio
     main = select(frame, **MAIN).copy()
     main["smoothness_ratio"] = main["smoothness"] / main["smoothness_true"]
     main["label"] = main.apply(method_label, axis=1)
     rows = []
+    # one row per (surface, method): mean ± s.d. over the seeds
     for (surface, label), group in main.groupby(["surface", "label"], sort=True):
         row = {"surface": surface, "method": label, "seeds": len(group)}
         for key, (title, scale, digits) in T1_COLUMNS.items():
@@ -65,11 +71,13 @@ def t1_table(frame: pd.DataFrame) -> pd.DataFrame:
             values = scale * group[key].to_numpy()
             row[title] = f"{values.mean():.{digits}f} ± {values.std(ddof=1):.{digits}f}"
         rows.append(row)
+    # sort the methods in a fixed order
     order = {"R0": 0, "Strong": 1, "WF": 2, "STWF": 3, ABLATION_LABEL: 4}
     return pd.DataFrame(rows).sort_values(["surface", "method"], key=lambda c: c.map(order) if c.name == "method" else c)
 
 
 def _paired(a: pd.DataFrame, b: pd.DataFrame, metric: str) -> dict:
+    """Paired differences a - b over seeds: mean, s.d., number of wins and the paired t-test p-value."""
     merged = a[["seed", metric]].merge(b[["seed", metric]], on="seed", suffixes=("_a", "_b"))
     diff = (merged[f"{metric}_a"] - merged[f"{metric}_b"]).to_numpy()
     p_value = float(ttest_rel(merged[f"{metric}_a"], merged[f"{metric}_b"]).pvalue) if len(diff) > 1 else np.nan
@@ -80,6 +88,7 @@ def _paired(a: pd.DataFrame, b: pd.DataFrame, metric: str) -> dict:
 def t2_paired(frame: pd.DataFrame) -> pd.DataFrame:
     """Per-seed paired differences (first minus second; negative = first is better), paired t-test."""
     rows = []
+    # build the list of comparisons: (setting, name, metric, first rows, second rows)
     default = frame[frame["variant"] == "default"]
     comparisons = []
     for surface in ("A", "B"):
@@ -94,6 +103,7 @@ def t2_paired(frame: pd.DataFrame) -> pd.DataFrame:
         comparisons.append((f"A, η = {eta:g}", "Strong − R0", "sigma_rmse",
                             select(default, surface="A", method="Strong", eta=eta, n_strikes=21, n_mats=8),
                             select(default, surface="A", method="R0", eta=eta, n_strikes=21, n_mats=8)))
+    # run the paired test for each comparison
     for setting, comparison, metric, first, second in comparisons:
         stats = _paired(first, second, metric)
         rows.append({"data": setting, "comparison": comparison, "metric": metric, "seeds": stats["n"],
@@ -114,6 +124,7 @@ def pooled_paired(frame: pd.DataFrame) -> pd.DataFrame:
     for metric, label in (("sigma_rmse", "σ-RMSE on Ω_eval"), ("sigma_rmse_outer", "σ-RMSE, outer band"),
                           ("reprice_test_strike_clean", "repricing, held-out strikes"),
                           ("reprice_test_maturity_clean", "repricing, held-out maturity")):
+        # one row per data set, one column per method; then the differences and the two tests
         table = default.pivot_table(index=keys, columns="method", values=metric)
         diff = (table["Strong"] - table["R0"]).to_numpy()
         wins = int((diff < 0).sum())
@@ -166,6 +177,7 @@ def validation_tracking(root: Path) -> pd.DataFrame:
 
 
 def validation_tracking_summary(tracking: pd.DataFrame) -> pd.DataFrame:
+    """Summary of validation_tracking per surface, noise level and method."""
     rows = []
     for (surface, eta, method), group in tracking.groupby(["surface", "eta", "method"]):
         rows.append({"surface": surface, "η": f"{eta:g}", "method": method, "seeds": len(group),
@@ -177,12 +189,14 @@ def validation_tracking_summary(tracking: pd.DataFrame) -> pd.DataFrame:
 
 
 def _job(surface: str, seed: int, variant: str = "default", **setting) -> dict:
+    """The job dict of a strong run in the main setting (or with the given changes)."""
     setting = {**MAIN, **setting}
     return dict(surface=surface, eta=setting["eta"], n_strikes=setting["n_strikes"], n_mats=setting["n_mats"],
                 seed=seed, variant=variant)
 
 
 def _weak_job(surface: str, seed: int, method: str, **setting) -> dict:
+    """The job dict of a weak-form run in the notebook's sweep."""
     setting = {**MAIN, **setting}
     return dict(surface=surface, eta=setting["eta"], n_strikes=setting["n_strikes"], n_mats=setting["n_mats"], seed=seed,
                 method=method, tag="sweep")
@@ -190,6 +204,7 @@ def _weak_job(surface: str, seed: int, method: str, **setting) -> dict:
 
 def method_sigma_functions(root: Path, surface: str, seed: int, methods: tuple[str, ...] = METHODS, **setting) -> dict:
     """sigma callables of each method for one data set: R0/Strong from models/phase3, WF/STWF from the sweep."""
+    # R0 and Strong come from the strong run, WF and STWF from their own runs
     _, vol_net, stage1_net = load_models(root, _job(surface, seed, **setting))
     out = {}
     for method in methods:
@@ -208,8 +223,10 @@ def f3_panels(root: Path, frame: pd.DataFrame) -> dict:
     """Median seed by Strong's sigma-RMSE; every method is shown on that same seed (paired)."""
     panels = {}
     for surface in ("A", "B"):
+        # pick the median seed
         strong = select(frame, surface=surface, method="Strong", variant="default", **MAIN).sort_values("sigma_rmse")
         seed = int(strong["seed"].iloc[len(strong) // 2])
+        # evaluate the truth and every method on a grid slightly wider than the quotes
         data = load_dataset(root / "data" / f"{dataset_name(surface, MAIN['eta'], MAIN['n_strikes'], MAIN['n_mats'], seed)}.npz")
         prepared = prepare_data(data, 0.05)
         YY, TT, _ = evaluation_grid(prepared["z_range"], prepared["T_range"], n=100, z_pad=0.5)
@@ -221,6 +238,8 @@ def f3_panels(root: Path, frame: pd.DataFrame) -> dict:
 
 def f4_slices(root: Path, maturities: tuple[float, ...], seeds: tuple[int, ...] = (0, 1, 2, 3, 4),
               methods: tuple[str, ...] = METHODS) -> dict:
+    """sigma along z at the given maturities, for every method and seed, plus the truth."""
+    # collect sigma(z) for each method, maturity and seed
     z = np.linspace(-2.5, 1.5, 161)
     slices = {}
     for surface in ("A", "B"):
@@ -238,6 +257,7 @@ def f4_slices(root: Path, maturities: tuple[float, ...], seeds: tuple[int, ...] 
 
 
 def f5_data(frame: pd.DataFrame, methods: tuple[str, ...] = METHODS) -> dict:
+    """Mean and s.d. over seeds of the sigma error and the repricing error, at each noise level (Surface A)."""
     out = {}
     for method in methods:
         sub = select(frame, surface="A", method=method, variant="default", n_strikes=21, n_mats=8)
@@ -252,6 +272,7 @@ def f5_data(frame: pd.DataFrame, methods: tuple[str, ...] = METHODS) -> dict:
 
 
 def f6_data(frame: pd.DataFrame, methods: tuple[str, ...] = METHODS) -> dict:
+    """Mean and s.d. of the sigma error against the number of training quotes (sparsity sweep)."""
     out = {}
     sub = select(frame, surface="A", variant="default", eta=0.5)
     sub = sub[sub["seed"].isin((0, 1, 2))]  # the sparsity sweep uses 3 seeds; keep the 21 x 8 point comparable
@@ -265,7 +286,7 @@ def f6_data(frame: pd.DataFrame, methods: tuple[str, ...] = METHODS) -> dict:
     return out
 
 
-# ---- Phase 6: the three-way comparison. The tests below were declared before the sweep was run ------
+# ---- weak forms against Strong. The tests below were declared before the weak-form runs were done ----
 
 # The weak-form sweep was cut for time (before any of its results were seen) to the main runs plus clean A, so the
 # primary family is these three settings; the other noise levels and the sparsity sweep compare R0 and Strong only
@@ -275,6 +296,7 @@ PAIR_KEYS = ["surface", "eta", "n_strikes", "n_mats", "seed"]
 
 def common_pairs(frame: pd.DataFrame) -> pd.DataFrame:
     """Default-variant rows of the (data set, seed) pairs on which all four methods ran."""
+    # count the methods per data set and keep the data sets that have all four
     default = frame[frame["variant"] == "default"]
     counts = default.groupby(PAIR_KEYS)["method"].nunique()
     complete = counts[counts == len(METHODS)].index
@@ -283,6 +305,7 @@ def common_pairs(frame: pd.DataFrame) -> pd.DataFrame:
 
 def holm(p_values: np.ndarray) -> np.ndarray:
     """Holm–Bonferroni adjusted p-values (family-wise error control, no independence assumption)."""
+    # go from the smallest p-value up: multiply by the number of tests left, and never let it decrease
     p_values = np.asarray(p_values, float)
     order = np.argsort(p_values)
     adjusted = np.empty_like(p_values)
@@ -301,9 +324,11 @@ def paired_differences(frame: pd.DataFrame, first: str, second: str, metric: str
 
 
 def _paired_family(frame: pd.DataFrame, comparisons: tuple[tuple[str, str], ...], metric: str) -> pd.DataFrame:
+    """Paired t-tests of the given comparisons in each main setting, with 95 % CIs and Holm-corrected p-values."""
     rows = []
     for surface, eta in PRIMARY_SETTINGS:
         for first, second in comparisons:
+            # differences over the 5 seeds: mean, 95 % confidence interval and paired t-test
             diff = paired_differences(frame, first, second, metric, surface=surface, eta=eta, n_strikes=21, n_mats=8).to_numpy()
             n = len(diff)
             mean, sd = diff.mean(), diff.std(ddof=1)
@@ -311,6 +336,7 @@ def _paired_family(frame: pd.DataFrame, comparisons: tuple[tuple[str, str], ...]
             rows.append({"data": f"{surface}, η = {eta:g}", "comparison": f"{first} − {second}", "seeds": n,
                          "mean diff (vp)": mean, "95 % CI (vp)": (mean - half_width, mean + half_width),
                          "first better in": f"{int((diff < 0).sum())}/{n}", "p": float(ttest_rel(diff, np.zeros(n)).pvalue)})
+    # correct the p-values over the whole family, then format the numbers
     table = pd.DataFrame(rows)
     table["p (Holm)"] = holm(table["p"].to_numpy())
     table["mean diff (vp)"] = table["mean diff (vp)"].map(lambda v: f"{v:+.2f}")
@@ -321,12 +347,12 @@ def _paired_family(frame: pd.DataFrame, comparisons: tuple[tuple[str, str], ...]
 
 
 def weak_paired(frame: pd.DataFrame) -> pd.DataFrame:
-    """RQ (i), primary: sigma-RMSE, WF − Strong and STWF − Strong, in each main setting; Holm over the family."""
+    """T2w: sigma-RMSE, WF − Strong and STWF − Strong, in each main setting; Holm over the family."""
     return _paired_family(frame, (("WF", "Strong"), ("STWF", "Strong")), "sigma_rmse")
 
 
 def short_maturity_paired(frame: pd.DataFrame) -> pd.DataFrame:
-    """RQ (ii), primary: sigma-RMSE on T in [1/12, 1/4], STWF − Strong and STWF − WF; Holm over the family."""
+    """T2s: sigma-RMSE on T in [1/12, 1/4], STWF − Strong and STWF − WF; Holm over the family."""
     return _paired_family(frame, (("STWF", "Strong"), ("STWF", "WF")), "sigma_rmse_short")
 
 
@@ -349,6 +375,7 @@ def weak_pooled(frame: pd.DataFrame) -> pd.DataFrame:
         for metric, label in WEAK_POOLED_METRICS.items():
             if metric not in frame:
                 continue
+            # differences over all complete pairs, then the Wilcoxon and sign tests
             diff = paired_differences(frame, first, second, metric).to_numpy()
             wins = int((diff < 0).sum())
             rows.append({"comparison": f"{first} − {second}", "metric": label, "pairs": len(diff),
@@ -382,7 +409,8 @@ def adam_step_ms(root: Path) -> dict[str, float]:
 
 
 def runtime_table(frame: pd.DataFrame, ms_per_step: dict[str, float] | None = None) -> pd.DataFrame:
-    """Wall time per run over the data sets every method ran on (stage 1 from the shared Phase 3 run)."""
+    """Wall time per run over the data sets every method ran on (stage 1 is shared with the strong run)."""
+    # mean ± s.d. of the stage times per method, and the total relative to Strong
     default = common_pairs(frame)
     strong_total = default.loc[default["method"] == "Strong", "total_seconds"].mean()
     rows = []
@@ -400,6 +428,7 @@ def runtime_table(frame: pd.DataFrame, ms_per_step: dict[str, float] | None = No
 
 
 def f8_data(profiles: pd.DataFrame, settings: tuple[tuple[str, float], ...] = PRIMARY_SETTINGS) -> dict:
+    """Mean and s.d. over seeds of the sigma error at each maturity, per setting and method."""
     out = {}
     for surface, eta in settings:
         sub = select(profiles[profiles["variant"] == "default"], surface=surface, eta=eta, n_strikes=21, n_mats=8)
@@ -413,6 +442,7 @@ def f8_data(profiles: pd.DataFrame, settings: tuple[tuple[str, float], ...] = PR
 
 
 def f9_data(frame: pd.DataFrame) -> dict:
+    """Mean stage times and the s.d. of the total, per method."""
     default = common_pairs(frame)
     out = {}
     for method in METHODS:

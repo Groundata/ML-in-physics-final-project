@@ -1,4 +1,4 @@
-"""Figures F1 (true local-vol surfaces) and F2 (implied-vol smiles, clean vs noisy)."""
+"""All figures: the data, the results of R0 and the PINNs, the error by maturity and the runtime."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -14,6 +14,7 @@ from matplotlib.lines import Line2D  # noqa: E402
 from .data_generation import MATURITIES, SPLIT_CODES, Z_GRID, Z_SCALE_VOL  # noqa: E402
 from .surfaces import SIGMA_FUNCTIONS  # noqa: E402
 
+# colours used in every figure
 TEXT_PRIMARY = "#191919"
 TEXT_SECONDARY = "#666666"
 GRID = "#e6e6e6"
@@ -24,6 +25,7 @@ SEQUENTIAL_BLUE = LinearSegmentedColormap.from_list(
     "seq_blue", ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"]
 )
 
+# common figure style: light grid, no top and right spines
 plt.rcParams.update({
     "font.size": 9,
     "axes.edgecolor": TEXT_SECONDARY,
@@ -41,12 +43,14 @@ plt.rcParams.update({
 
 
 def maturity_label(T: float) -> str:
+    """A maturity in years as a short label, e.g. "T = 3m" or "T = 1y"."""
     months = T * 12
     return f"T = {months:g}m" if months < 12 else f"T = {T:g}y"
 
 
 def plot_f1(datasets: dict[str, dict], path: Path) -> None:
     """Heatmaps of the true sigma(y, T) with the quote locations of the full grid."""
+    # true sigma of each surface on a fine grid, with a common colour scale
     y_axis = np.linspace(-1.0, 0.6, 321)
     T_axis = np.linspace(0.005, 2.0, 400)
     YY, TT = np.meshgrid(y_axis, T_axis)
@@ -54,6 +58,7 @@ def plot_f1(datasets: dict[str, dict], path: Path) -> None:
     vmin = min(s.min() for s in surfaces.values())
     vmax = max(s.max() for s in surfaces.values())
 
+    # one heatmap per surface with the quotes on top
     fig, axes = plt.subplots(1, len(datasets), figsize=(10, 4.6), sharey=True, constrained_layout=True)
     titles = {"A": "Surface A: lognormal mixture", "B": "Surface B: parametric equity skew"}
     for ax, (name, data) in zip(axes, datasets.items()):
@@ -88,10 +93,12 @@ def plot_f2(clean: dict, noisy: dict, surface: str, eta: float, path: Path) -> N
     """Small multiples, one per maturity: clean implied vol vs the eta-noisy quotes with +-h bars."""
     fig, axes = plt.subplots(2, 4, figsize=(11, 5.2), sharex=True, sharey=True, constrained_layout=True)
     for k, ax in enumerate(axes.ravel()):
+        # the clean smile of this maturity as a line
         on_slice = clean["mat_idx"] == k
         order = np.argsort(clean["z"][on_slice])
         z_clean = clean["z"][on_slice][order]
         ax.plot(z_clean, 100 * clean["iv_clean"][on_slice][order], color=SERIES_CLEAN, lw=2, label="clean")
+        # the noisy quotes with their half-spread bars; test quotes are drawn hollow
         on_slice_noisy = noisy["mat_idx"] == k
         iv_obs = 100 * noisy["iv_obs"][on_slice_noisy]
         half_spread_volpts = 100 * noisy["half_spread_c"][on_slice_noisy] / noisy["vega_c"][on_slice_noisy]
@@ -116,9 +123,9 @@ def plot_f2(clean: dict, noisy: dict, surface: str, eta: float, path: Path) -> N
     plt.close(fig)
 
 
-# ---------------------------------------------------------------- Phase 3 figures (F3–F7)
+# ---------------------------------------------------------------- results figures
 METHOD_COLORS = {"Strong": "#257de0", "R0": "#f47230", "Strong, λ_s = 1e-5": "#00b894", "WF": "#0aac23", "STWF": "#e24d8b"}
-# The four-method palette passes the validator only in the 6–8 CVD band, which requires a secondary encoding:
+# The four colours are hard to tell apart for some colour-blind readers, so
 # every method also has its own line style and marker
 METHOD_STYLES = {"R0": ("--", "s"), "Strong": ("-", "o"), "WF": ("-.", "^"), "STWF": (":", "D"),
                  "Strong, λ_s = 1e-5": ("-", "v")}
@@ -130,6 +137,7 @@ ERROR_LIMIT_VOLPTS = 10.0
 
 
 def _omega_boundary(ax, z_range: tuple[float, float], T_range: tuple[float, float]) -> None:
+    """Draw the dashed outline of the evaluation region."""
     T_line = np.linspace(T_range[0], T_range[1], 100)
     for z_edge in z_range:
         ax.plot(Z_SCALE_VOL * np.sqrt(T_line) * z_edge, T_line, color=TEXT_PRIMARY, lw=0.8, ls="--")
@@ -143,6 +151,7 @@ def plot_f3(panels: dict[str, dict], path: Path) -> None:
     Each panel dict holds YY, TT (grid incl. the outer band), truth, sigmas={method: sigma array},
     data (for the quote overlay), z_range, T_range and seed.
     """
+    # one row per surface: the truth, then one error map per method
     n_methods = len(next(iter(panels.values()))["sigmas"])
     fig, axes = plt.subplots(len(panels), 1 + n_methods, figsize=(3.0 * (1 + n_methods), 3.2 * len(panels)), sharey=True,
                              constrained_layout=True)
@@ -150,16 +159,19 @@ def plot_f3(panels: dict[str, dict], path: Path) -> None:
     vmin = min(100 * p["truth"].min() for p in panels.values())
     vmax = max(100 * p["truth"].max() for p in panels.values())
     for row, (surface, p) in enumerate(panels.items()):
+        # the fields to plot in this row, in vol points
         fields = [(100 * p["truth"], "true σ")]
         fields += [(100 * (sigma - p["truth"]), f"{name} error") for name, sigma in p["sigmas"].items()]
         for col, (field, title) in enumerate(fields):
             ax = axes[row, col]
             ax.grid(False)
+            # the truth uses the blue scale, the errors the blue-red scale clipped at ±10 vp
             if col == 0:
                 mesh_level = ax.pcolormesh(p["YY"], p["TT"], field, cmap=SEQUENTIAL_BLUE, vmin=vmin, vmax=vmax, shading="auto", rasterized=True)
             else:
                 mesh_error = ax.pcolormesh(p["YY"], p["TT"], field, cmap=DIVERGING_ERROR, vmin=-ERROR_LIMIT_VOLPTS,
                                            vmax=ERROR_LIMIT_VOLPTS, shading="auto", rasterized=True)
+            # outline of the evaluation region and the training quotes
             _omega_boundary(ax, p["z_range"], p["T_range"])
             pool = p["data"]["split"] <= SPLIT_CODES["val"]
             ax.scatter(p["data"]["y"][pool], p["data"]["T"][pool], s=5, c=TEXT_PRIMARY, edgecolors=SURFACE, linewidths=0.4, zorder=3)
@@ -167,6 +179,7 @@ def plot_f3(panels: dict[str, dict], path: Path) -> None:
             if row == len(panels) - 1:
                 ax.set_xlabel("y = ln(K/F)")
         axes[row, 0].set_ylabel("maturity T (years)")
+    # one colour bar for the truth and one for the errors
     fig.colorbar(mesh_level, ax=axes[:, :1], shrink=0.85, pad=0.01).set_label("local vol (vol points)")
     fig.colorbar(mesh_error, ax=axes[:, 1:], shrink=0.85, pad=0.01, extend="both").set_label(
         f"error (vol points), clipped at ±{ERROR_LIMIT_VOLPTS:g}")
@@ -179,12 +192,14 @@ def plot_f4(slices: dict[str, dict], maturities: tuple[float, ...], path: Path) 
 
     slices[surface] = dict(z=array, truth={T: array}, methods={name: {T: array (n_seeds, n_z)}}).
     """
+    # one row per surface, one column per maturity
     fig, axes = plt.subplots(len(slices), len(maturities), figsize=(11, 3.1 * len(slices)), sharex=True,
                              constrained_layout=True)
     axes = np.atleast_2d(axes)
     for row, (surface, s) in enumerate(slices.items()):
         for col, T in enumerate(maturities):
             ax = axes[row, col]
+            # the truth in black, then each method's mean over seeds with a min–max band
             truth = 100 * s["truth"][T]
             ax.plot(s["z"], truth, color=TEXT_PRIMARY, lw=2, label="true σ")
             for name, by_T in s["methods"].items():
@@ -198,6 +213,7 @@ def plot_f4(slices: dict[str, dict], maturities: tuple[float, ...], path: Path) 
             if row == len(slices) - 1:
                 ax.set_xlabel("standardised moneyness z")
         axes[row, 0].set_ylabel("local vol (vol points)")
+    # one legend below the panels
     handles, labels = axes[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="outside lower center", ncol=min(len(labels), 5), frameon=False)
     fig.savefig(path, bbox_inches="tight")
@@ -206,6 +222,7 @@ def plot_f4(slices: dict[str, dict], maturities: tuple[float, ...], path: Path) 
 
 def _mean_sd_line(ax, x: np.ndarray, mean: np.ndarray, sd: np.ndarray, color: str, label: str, ls: str = "-",
                   marker: str = "o", band_alpha: float = 0.12) -> None:
+    """Mean line with a ±1 s.d. band."""
     ax.fill_between(x, mean - sd, mean + sd, color=color, alpha=band_alpha, lw=0)
     ax.plot(x, mean, color=color, lw=2, ls=ls, marker=marker, ms=6, markeredgecolor=SURFACE, label=label)
 
@@ -219,6 +236,7 @@ def _mean_sd_dodged(ax, x: np.ndarray, mean: np.ndarray, sd: np.ndarray, name: s
 
 def plot_f5(noise: dict[str, dict], path: Path) -> None:
     """noise[method] = dict(eta, sigma_mean, sigma_sd, reprice_mean, reprice_sd)."""
+    # left: sigma error, right: repricing error, both against the noise level
     fig, axes = plt.subplots(1, 2, figsize=(10, 3.6), constrained_layout=True)
     for index, (name, d) in enumerate(noise.items()):
         offset = 0.012 * (index - (len(noise) - 1) / 2)
@@ -302,7 +320,7 @@ def plot_f7(history: list[dict], path: Path, title: str) -> None:
     plt.close(fig)
 
 
-# ---------------------------------------------------------------- Phase 6 figures (F8, F9)
+# ---------------------------------------------------------------- weak-form figures
 FIRST_QUOTE_MATURITY = 1.0 / 12.0
 
 
@@ -312,16 +330,20 @@ def plot_f8(profiles: dict[str, dict[str, dict]], path: Path) -> None:
     profiles[panel title][method] = dict(T, mean, sd). The strip below the first quote is shaded: it
     lies outside Omega_eval and no quote identifies sigma there.
     """
+    # one panel per setting
     fig, axes = plt.subplots(1, len(profiles), figsize=(4.4 * len(profiles), 3.7), constrained_layout=True)
     axes = np.atleast_1d(axes)
     for ax, (title, methods) in zip(axes, profiles.items()):
+        # shade the strip below the first quoted maturity
         ax.axvspan(1.0 / 52.0, FIRST_QUOTE_MATURITY, color=GRID, alpha=0.6, lw=0)
         ax.text(0.03, 0.97, "below first quote\n(outside Ω_eval)", transform=ax.transAxes, fontsize=7,
                 color=TEXT_SECONDARY, va="top")
+        # mean over seeds with a ±1 s.d. band, per method
         for name, d in methods.items():
             ls, _ = METHOD_STYLES[name]
             ax.fill_between(d["T"], d["mean"] - d["sd"], d["mean"] + d["sd"], color=METHOD_COLORS[name], alpha=0.10, lw=0)
             ax.plot(d["T"], d["mean"], color=METHOD_COLORS[name], lw=2, ls=ls, label=name)
+        # log axis in T with readable tick labels
         ax.set_xscale("log")
         ax.set_xticks([1 / 52, 1 / 12, 0.25, 1, 2], ["1w", "1m", "3m", "1y", "2y"])
         ax.set_xlabel("maturity T (log scale)")
@@ -340,6 +362,7 @@ def plot_f9(runtime: dict[str, dict], path: Path) -> None:
 
     runtime[method] = dict(stage1_mean, later_mean, total_mean, total_sd, n), in seconds.
     """
+    # one horizontal bar per method: stage 1 in grey, the method's own stages in its colour
     names = [name for name in METHOD_ORDER if name in runtime]
     fig, ax = plt.subplots(figsize=(7.5, 0.7 * len(names) + 1.4), constrained_layout=True)
     positions = np.arange(len(names))[::-1]
@@ -348,6 +371,7 @@ def plot_f9(runtime: dict[str, dict], path: Path) -> None:
         stage1, later = r["stage1_mean"] / 60, r["later_mean"] / 60
         ax.barh(position, stage1, height=0.55, color=TEXT_SECONDARY, alpha=0.45, edgecolor=SURFACE, linewidth=2)
         ax.barh(position, later, left=stage1, height=0.55, color=METHOD_COLORS[name], edgecolor=SURFACE, linewidth=2)
+        # error bar and label for the total time
         ax.errorbar(r["total_mean"] / 60, position, xerr=r["total_sd"] / 60, color=TEXT_PRIMARY, lw=1, capsize=3)
         ax.text(r["total_mean"] / 60 + r["total_sd"] / 60 + 0.4, position, f"{r['total_mean'] / 60:.1f} min",
                 va="center", fontsize=8, color=TEXT_PRIMARY)

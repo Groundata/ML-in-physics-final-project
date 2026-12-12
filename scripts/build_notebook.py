@@ -27,18 +27,198 @@ TEXT_FILE = ROOT / "notes" / "notebook_text.md"
 ARTIFACT_URL = "https://github.com/Groundata/ML-in-physics-final-project/releases/download/v1.0/artifacts.zip"
 
 
-def notebook_source(module: str) -> str:
-    """Module source without package-relative imports, the __future__ import and the Agg backend switch."""
+def module_tree(module: str) -> tuple[list[str], ast.Module]:
+    """Source lines and syntax tree of one package module, as it will appear in the notebook."""
     source = (ROOT / "lvpinn" / f"{module}.py").read_text()
-    source = re.sub(r"^from \.[\w.]* import \([^)]*\)\n", "", source, flags=re.MULTILINE)
-    source = re.sub(r"^from \.[\w.]* import .*\n", "", source, flags=re.MULTILINE)
-    source = source.replace("from __future__ import annotations\n", "")
-    source = re.sub(r'^matplotlib\.use\("Agg"\)\n', "", source, flags=re.MULTILINE)
     source = source.replace("PACKAGE_DIR = Path(__file__).resolve().parent",
                             'PACKAGE_DIR = Path("lvpinn").resolve()  # only used to hash source files into data metadata')
-    if re.search(r"^from \.", source, flags=re.MULTILINE):
-        raise RuntimeError(f"unstripped relative import in {module}")
-    return source.strip() + "\n"
+    return source.splitlines(), ast.parse(source)
+
+
+def bound_names(node: ast.stmt) -> list[str]:
+    """Names a top-level statement defines; empty for anything that is not a plain definition."""
+    if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+        return [node.name]
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+        return [node.target.id]
+    if isinstance(node, ast.Assign):
+        names: list[str] = []
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                names.append(target.id)
+            elif isinstance(target, (ast.Tuple, ast.List)) and all(isinstance(e, ast.Name) for e in target.elts):
+                names += [e.id for e in target.elts]
+            else:
+                return []
+        return names
+    return []
+
+
+def references(node: ast.AST) -> set[str]:
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+
+
+def is_docstring(node: ast.stmt) -> bool:
+    return isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+
+
+def is_dropped_statement(node: ast.stmt) -> bool:
+    """Statements that make no sense once the modules share one notebook namespace."""
+    if isinstance(node, ast.ImportFrom) and (node.level > 0 or node.module == "__future__"):
+        return True
+    return isinstance(node, ast.Expr) and ast.unparse(node).startswith("matplotlib.use(")
+
+
+def code_cell_trees(text: str) -> list[ast.Module]:
+    """Syntax trees of the hand-written code cells in notebook_text.md (magics and placeholders neutralised)."""
+    trees = []
+    for block in re.split(r"^%% ", text, flags=re.MULTILINE)[1:]:
+        tag, _, body = block.partition("\n")
+        if tag.startswith("code:"):
+            body = "\n".join(line for line in body.splitlines() if not line.startswith("%"))
+            trees.append(ast.parse(re.sub(r"<<\w+>>", "placeholder", body)))
+    return trees
+
+
+def needed_names(text: str) -> set[str]:
+    """Top-level package names the notebook reaches: used by a code cell, or by something that is itself needed.
+
+    The package has functions that only the repository's scripts use (checks, post-processing, figures that the
+    notebook no longer shows). Those are left out of the notebook; the package itself is not changed.
+    """
+    definitions: dict[str, list[ast.stmt]] = defaultdict(list)
+    roots: set[str] = set()
+    for tree in code_cell_trees(text):
+        roots |= references(tree)
+    for module in MODULES:
+        _, tree = module_tree(module)
+        for node in tree.body:
+            names = bound_names(node)
+            for name in names:
+                definitions[name].append(node)
+            # anything that is not a definition or an import runs when the cell runs, so it is always kept
+            if not names and not isinstance(node, (ast.Import, ast.ImportFrom)) and not is_docstring(node) \
+                    and not is_dropped_statement(node):
+                roots |= references(node)
+    needed: set[str] = set()
+    stack = [name for name in roots if name in definitions]
+    while stack:
+        name = stack.pop()
+        if name in needed:
+            continue
+        needed.add(name)
+        for node in definitions[name]:
+            stack += [ref for ref in references(node) if ref in definitions and ref not in needed]
+    return needed
+
+
+def pruned_module(module: str, needed: set[str], emitted: set[str]) -> tuple[list[ast.alias | tuple], str]:
+    """(imports, code) of one module with the unneeded top-level definitions left out.
+
+    `emitted` holds the names earlier modules already defined: a constant that two modules define identically is
+    shown once.
+    """
+    lines, tree = module_tree(module)
+    drop = [False] * len(lines)
+    kept_nodes: list[ast.stmt] = []
+    imports: list[ast.stmt] = []
+    header: list[str] = []
+
+    def drop_node(node: ast.stmt, with_comments: bool) -> None:
+        first = min([node.lineno] + [d.lineno for d in getattr(node, "decorator_list", [])]) - 1
+        if with_comments:  # comment lines directly above a definition belong to it
+            while first > 0 and lines[first - 1].lstrip().startswith("#"):
+                first -= 1
+        for index in range(first, node.end_lineno):
+            drop[index] = True
+
+    for position, node in enumerate(tree.body):
+        names = bound_names(node)
+        if position == 0 and is_docstring(node):
+            header = node.value.value.strip().splitlines()
+            drop_node(node, False)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            if not is_dropped_statement(node):
+                imports.append(node)
+            drop_node(node, False)
+        elif is_dropped_statement(node):
+            drop_node(node, False)
+        elif names and (not any(name in needed for name in names) or all(name in emitted for name in names)):
+            drop_node(node, True)
+        else:
+            kept_nodes.append(node)
+            emitted.update(names)
+    if not kept_nodes:
+        return [], ""
+
+    used = set().union(*(references(node) for node in kept_nodes))
+    kept_imports = []
+    for node in imports:
+        for alias in node.names:
+            if (alias.asname or alias.name.split(".")[0]) in used:
+                kept_imports.append((node.module if isinstance(node, ast.ImportFrom) else None, alias.name, alias.asname))
+
+    body = "\n".join(line for line, dropped in zip(lines, drop) if not dropped).strip("\n")
+    # a section banner whose whole section was left out would head nothing: remove it
+    body = re.sub(r"^# -{4,}[^\n]*\n\s*(?=^# -{4,}|\Z)", "", body + "\n", flags=re.MULTILINE).strip("\n")
+    body = re.sub(r"\n{4,}", "\n\n\n", body)
+    rule = "# " + "=" * 110
+    title = [f"# {module}.py: {header[0]}"] + [f"# {line}".rstrip() for line in header[1:]] if header else [f"# {module}.py"]
+    return kept_imports, "\n".join([rule, *title, rule, "", body]) + "\n"
+
+
+def import_block(imports: list[tuple]) -> str:
+    """One sorted, duplicate-free import block for a cell."""
+    plain = sorted({(name, asname) for module, name, asname in imports if module is None})
+    grouped: dict[str, set[tuple]] = defaultdict(set)
+    for module, name, asname in imports:
+        if module is not None:
+            grouped[module].add((name, asname))
+    render = lambda name, asname: f"{name} as {asname}" if asname else name  # noqa: E731
+    out = [f"import {render(name, asname)}" for name, asname in plain]
+    out += [f"from {module} import {', '.join(render(*item) for item in sorted(grouped[module]))}" for module in sorted(grouped)]
+    return "\n".join(out)
+
+
+def group_cell(title: str, modules: list[str], needed: set[str], emitted: set[str]):
+    """One collapsed code cell holding several modules."""
+    imports: list[tuple] = []
+    bodies = []
+    for module in modules:
+        module_imports, body = pruned_module(module, needed, emitted)
+        imports += module_imports
+        if body:
+            bodies.append(body)
+    # "#@title" + cellView hide the code in Colab, source_hidden hides it in JupyterLab; the cell still runs
+    source = f"#@title {title}\n{import_block(imports)}\n\n\n" + "\n\n".join(bodies)
+    cell = code_cell(source)
+    cell.metadata.update({"cellView": "form", "jupyter": {"source_hidden": True}})
+    return cell
+
+
+def check_all_names_defined(cells: list) -> None:
+    """Fail if any code cell uses a name that nothing in the notebook defines (a definition was pruned by mistake)."""
+    import builtins
+    source = "\n".join("\n".join(line for line in cell.source.splitlines() if not line.startswith("%"))
+                       for cell in cells if cell.cell_type == "code")
+    tree = ast.parse(source)
+    # __file__ appears only in a fallback that the notebook never takes (it always passes root explicitly)
+    defined = set(dir(builtins)) | {"get_ipython", "__file__"}
+    loaded = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            (loaded if isinstance(node.ctx, ast.Load) else defined).add(node.id)
+        elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            defined.add(node.name)
+        elif isinstance(node, ast.arg):
+            defined.add(node.arg)
+        elif isinstance(node, ast.alias):
+            defined.add(node.asname or node.name.split(".")[0])
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            defined.add(node.name)
+    missing = sorted(loaded - defined)
+    if missing:
+        raise RuntimeError(f"names used in the notebook but defined nowhere: {missing}")
 
 
 def check_name_collisions() -> None:
@@ -173,15 +353,28 @@ def build() -> nbformat.NotebookNode:
     text = TEXT_FILE.read_text()
     # Sections in notebook_text.md are separated by lines "%% <tag>"; tags starting with "code:" insert code cells
     cells = []
+    needed = needed_names(text)
+    emitted: set[str] = set()
+    grouped_modules: list[str] = []
     for block in re.split(r"^%% ", text, flags=re.MULTILINE)[1:]:
         tag, _, body = block.partition("\n")
         tag = tag.strip()
-        if tag.startswith("module:"):
-            cells.append(code_cell(notebook_source(tag.split(":", 1)[1])))
+        if tag.startswith("modules:"):
+            # "%% modules: <cell title> | <module>, <module>, ..."
+            title, _, names = tag.split(":", 1)[1].partition("|")
+            modules = [name.strip() for name in names.split(",")]
+            unknown = [name for name in modules if name not in MODULES]
+            if unknown:
+                raise RuntimeError(f"unknown modules in notebook_text.md: {unknown}")
+            grouped_modules += modules
+            cells.append(group_cell(title.strip(), modules, needed, emitted))
         elif tag.startswith("code:"):
             cells.append(code_cell(fill_placeholders(body, artifact_values())))
         else:
             cells.append(nbformat.v4.new_markdown_cell(fill_placeholders(body.strip("\n"), values)))
+    if sorted(grouped_modules) != sorted(MODULES):
+        raise RuntimeError("every package module must appear exactly once in a '%% modules:' line")
+    check_all_names_defined(cells)
     notebook = nbformat.v4.new_notebook(cells=cells)
     notebook.metadata["kernelspec"] = dict(name="python3", display_name="Python 3", language="python")
     return notebook

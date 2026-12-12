@@ -10,15 +10,16 @@ from scipy.special import logsumexp
 
 from .black_scholes import c_bs
 
-# Surface A parameters (plan, eq. 5)
+# Surface A parameters: mixture weights and component vols
 MIX_WEIGHTS = np.array([0.7, 0.3])
 MIX_VOLS = np.array([0.15, 0.40])
 
-# Surface B parameters (plan, eq. 6)
+# Surface B parameters: level, skew, width, term-structure size and decay, smile curvature
 SKEW_PARAMS = dict(sigma0=0.20, beta=0.5, ell=0.25, gamma=0.3, tau=0.5, delta=0.3)
 
 
 def surface_a_price(y: np.ndarray, T: np.ndarray) -> np.ndarray:
+    """Price of the mixture: the weighted sum of the Black–Scholes prices of the components."""
     y, T = np.broadcast_arrays(np.asarray(y, float), np.asarray(T, float))
     return sum(weight * c_bs(y, T, vol) for weight, vol in zip(MIX_WEIGHTS, MIX_VOLS))
 
@@ -32,6 +33,7 @@ def surface_a_sigma(y: np.ndarray, T: np.ndarray) -> np.ndarray:
     y, T = np.broadcast_arrays(np.asarray(y, float), np.asarray(T, float))
     # sigma(y, 0) is the T -> 0+ limit; the MC pricer evaluates sigma at exactly T = 0
     T = np.maximum(T, 1e-12)
+    # log of (weight * density) for each component
     log_weighted_density = []
     for weight, vol in zip(MIX_WEIGHTS, MIX_VOLS):
         var = vol**2 * T
@@ -39,12 +41,14 @@ def surface_a_sigma(y: np.ndarray, T: np.ndarray) -> np.ndarray:
             np.log(weight) - ((y + 0.5 * var) ** 2) / (2.0 * var) - 0.5 * np.log(2.0 * np.pi * var)
         )
     log_weighted_density = np.stack(log_weighted_density)
+    # local variance = sum of the component variances weighted by each component's share of the density
     posterior = np.exp(log_weighted_density - logsumexp(log_weighted_density, axis=0))
     variance = np.tensordot(MIX_VOLS**2, posterior, axes=1)
     return np.sqrt(variance)
 
 
 def surface_b_sigma(y: np.ndarray, T: np.ndarray, params: dict | None = None) -> np.ndarray:
+    """Local vol of the equity skew: a tanh skew in y times a term structure that decays in T."""
     p = SKEW_PARAMS if params is None else params
     y, T = np.broadcast_arrays(np.asarray(y, float), np.asarray(T, float))
     u = np.tanh(y / p["ell"])
